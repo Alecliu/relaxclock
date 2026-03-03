@@ -1,0 +1,303 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Play, Pause, RotateCcw, Settings, SkipForward, X, Coffee, Monitor } from 'lucide-react';
+
+const App = () => {
+  // 預設時間設定 (分鐘)
+  const [workDuration, setWorkDuration] = useState(25);
+  const [restDuration, setRestDuration] = useState(5);
+
+  // 計時器狀態
+  const [mode, setMode] = useState('work'); // 'work' | 'rest'
+  const [timeLeft, setTimeLeft] = useState(workDuration * 60);
+  const [isActive, setIsActive] = useState(false);
+
+  // UI 狀態
+  const [showSettings, setShowSettings] = useState(false);
+  const [showAlert, setShowAlert] = useState(false);
+
+  // 總時間 (用於計算進度條)
+  const totalTime = mode === 'work' ? workDuration * 60 : restDuration * 60;
+
+  // 播放提示音效
+  const playSound = () => {
+    try {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (AudioContext) {
+        const ctx = new AudioContext();
+        const osc = ctx.createOscillator();
+        const gainNode = ctx.createGain();
+        
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(523.25, ctx.currentTime); // C5
+        osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.2); // E5
+        
+        gainNode.gain.setValueAtTime(0.5, ctx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
+        
+        osc.connect(gainNode);
+        gainNode.connect(ctx.destination);
+        
+        osc.start();
+        osc.stop(ctx.currentTime + 0.5);
+      }
+    } catch (e) {
+      console.log("Audio not supported or blocked");
+    }
+  };
+
+  // 處理計時邏輯
+  useEffect(() => {
+    let interval = null;
+    if (isActive && timeLeft > 0) {
+      interval = setInterval(() => {
+        setTimeLeft((time) => time - 1);
+      }, 1000);
+    } else if (timeLeft === 0) {
+      clearInterval(interval);
+      handleTimeUp();
+    }
+    return () => clearInterval(interval);
+  }, [isActive, timeLeft]);
+
+  // 時間到的處理
+  const handleTimeUp = () => {
+    setIsActive(false);
+    playSound();
+    setShowAlert(true);
+  };
+
+  // 切換模式 (工作 <-> 休息)
+  const switchMode = async (newMode) => {
+    const nextMode = newMode || (mode === 'work' ? 'rest' : 'work');
+    setMode(nextMode);
+    setTimeLeft(nextMode === 'work' ? workDuration * 60 : restDuration * 60);
+    setIsActive(false);
+    setShowAlert(false);
+
+    // 全螢幕控制邏輯
+    try {
+      if (nextMode === 'rest') {
+        // 進入休息時，嘗試讓整個網頁全螢幕
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+      } else {
+        // 進入專注時，退出全螢幕
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        }
+      }
+    } catch (err) {
+      console.log("全螢幕請求被拒絕或不支援:", err);
+    }
+  };
+
+  // 格式化時間 (MM:SS)
+  const formatTime = (seconds) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  // 處理設定儲存
+  const saveSettings = (e) => {
+    e.preventDefault();
+    const newWork = parseInt(e.target.work.value) || 25;
+    const newRest = parseInt(e.target.rest.value) || 5;
+    
+    setWorkDuration(newWork);
+    setRestDuration(newRest);
+    
+    if (mode === 'work') setTimeLeft(newWork * 60);
+    else setTimeLeft(newRest * 60);
+    
+    setShowSettings(false);
+    setIsActive(false);
+  };
+
+  // 計算圓形進度條
+  const radius = 120;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (timeLeft / totalTime) * circumference;
+
+  // 動態主題顏色
+  const themeColors = mode === 'work' 
+    ? { primary: 'text-blue-600', bg: 'bg-blue-50', ring: 'stroke-blue-500', button: 'bg-blue-600 hover:bg-blue-700' }
+    : { primary: 'text-emerald-600', bg: 'bg-emerald-50', ring: 'stroke-emerald-500', button: 'bg-emerald-600 hover:bg-emerald-700' };
+
+  // 判斷是否需要扭曲畫面 (專注結束的提醒時，或是正在休息期間)
+  const isDistorted = (mode === 'work' && showAlert) || (mode === 'rest' && !showAlert);
+
+  return (
+    <div 
+      className={`min-h-screen flex items-center justify-center transition-all duration-1000 ${themeColors.bg} font-sans`}
+      style={{ 
+        filter: isDistorted ? 'url(#warp-filter) contrast(1.2) saturate(1.5)' : 'none',
+        transform: isDistorted ? 'scale(1.02)' : 'scale(1)'
+      }}
+    >
+      {/* SVG 畫面動態扭曲濾鏡 */}
+      <svg style={{ position: 'absolute', width: 0, height: 0 }} aria-hidden="true">
+        <filter id="warp-filter">
+          <feTurbulence type="fractalNoise" baseFrequency="0.015" numOctaves="2" result="noise">
+            <animate attributeName="baseFrequency" dur="4s" values="0.015;0.035;0.015" repeatCount="indefinite" />
+          </feTurbulence>
+          <feDisplacementMap in="SourceGraphic" in2="noise" scale="35" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+      </svg>
+
+      <div className="bg-white p-8 rounded-3xl shadow-xl w-full max-w-md relative overflow-hidden">
+        
+        {/* 頂部標題與設定按鈕 */}
+        <div className="flex justify-between items-center mb-8 relative z-10">
+          <div className="flex items-center gap-2">
+            {mode === 'work' ? <Monitor className={themeColors.primary} /> : <Coffee className={themeColors.primary} />}
+            <h1 className={`text-xl font-bold ${themeColors.primary}`}>
+              {mode === 'work' ? '專注時間' : '休息時間'}
+            </h1>
+          </div>
+          <button 
+            onClick={() => setShowSettings(true)}
+            className="p-2 text-gray-400 hover:text-gray-600 transition-colors rounded-full hover:bg-gray-100"
+          >
+            <Settings size={24} />
+          </button>
+        </div>
+
+        {/* 圓形計時器 */}
+        <div className="flex justify-center items-center mb-10 relative">
+          <svg className="transform -rotate-90 w-72 h-72">
+            <circle
+              cx="144"
+              cy="144"
+              r={radius}
+              stroke="currentColor"
+              strokeWidth="8"
+              fill="transparent"
+              className="text-gray-100"
+            />
+            <circle
+              cx="144"
+              cy="144"
+              r={radius}
+              stroke="currentColor"
+              strokeWidth="8"
+              fill="transparent"
+              strokeDasharray={circumference}
+              strokeDashoffset={strokeDashoffset}
+              className={`${themeColors.ring} transition-all duration-1000 ease-linear`}
+              strokeLinecap="round"
+            />
+          </svg>
+          <div className="absolute flex flex-col items-center justify-center">
+            <span className="text-6xl font-extrabold text-gray-800 tracking-tight">
+              {formatTime(timeLeft)}
+            </span>
+            <span className="text-sm text-gray-500 mt-2 font-medium">
+              {mode === 'work' ? '保持專注，保護眼睛' : '起來走動一下吧！'}
+            </span>
+          </div>
+        </div>
+
+        {/* 控制按鈕 */}
+        <div className="flex justify-center items-center gap-6 relative z-10">
+          <button
+            onClick={() => {
+              setTimeLeft(totalTime);
+              setIsActive(false);
+            }}
+            className="p-4 text-gray-400 hover:text-gray-600 bg-gray-50 hover:bg-gray-100 rounded-full transition-all active:scale-95"
+          >
+            <RotateCcw size={24} />
+          </button>
+          
+          <button
+            onClick={() => setIsActive(!isActive)}
+            className={`p-6 text-white rounded-full shadow-lg transition-all active:scale-95 transform hover:-translate-y-1 ${themeColors.button}`}
+          >
+            {isActive ? <Pause size={32} fill="currentColor" /> : <Play size={32} fill="currentColor" className="ml-1" />}
+          </button>
+          
+          <button
+            onClick={() => switchMode()}
+            className="p-4 text-gray-400 hover:text-gray-600 bg-gray-50 hover:bg-gray-100 rounded-full transition-all active:scale-95"
+            title="跳過目前階段"
+          >
+            <SkipForward size={24} />
+          </button>
+        </div>
+
+        {/* 設定彈出視窗 */}
+        {showSettings && (
+          <div className="absolute inset-0 bg-white/90 backdrop-blur-sm z-20 flex items-center justify-center p-6 rounded-3xl">
+            <div className="bg-white p-6 rounded-2xl shadow-2xl w-full border border-gray-100">
+              <div className="flex justify-between items-center mb-6">
+                <h2 className="text-2xl font-bold text-gray-800">時間設定</h2>
+                <button onClick={() => setShowSettings(false)} className="text-gray-400 hover:text-gray-600">
+                  <X size={24} />
+                </button>
+              </div>
+              <form onSubmit={saveSettings}>
+                <div className="space-y-4 mb-6">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-600 mb-1">專注時間 (分鐘)</label>
+                    <input 
+                      type="number" 
+                      name="work"
+                      defaultValue={workDuration} 
+                      min="1" 
+                      max="120"
+                      className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all text-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-600 mb-1">休息時間 (分鐘)</label>
+                    <input 
+                      type="number" 
+                      name="rest"
+                      defaultValue={restDuration} 
+                      min="1" 
+                      max="60"
+                      className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition-all text-lg"
+                    />
+                  </div>
+                </div>
+                <button type="submit" className="w-full py-3 bg-gray-800 text-white rounded-xl font-bold hover:bg-gray-900 transition-colors">
+                  儲存設定
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* 時間到提醒彈出視窗 */}
+        {showAlert && (
+          <div className="absolute inset-0 bg-gray-900/60 backdrop-blur-md z-30 flex items-center justify-center p-6 rounded-3xl animate-in fade-in duration-300">
+            <div className="bg-white p-8 rounded-2xl shadow-2xl w-full text-center transform scale-100 animate-in zoom-in-95 duration-300">
+              <div className={`mx-auto w-20 h-20 rounded-full flex items-center justify-center mb-6 ${mode === 'work' ? 'bg-emerald-100 text-emerald-600' : 'bg-blue-100 text-blue-600'}`}>
+                {mode === 'work' ? <Coffee size={40} /> : <Monitor size={40} />}
+              </div>
+              <h2 className="text-3xl font-extrabold text-gray-800 mb-2">
+                {mode === 'work' ? '休息時間到了！' : '準備開始專注！'}
+              </h2>
+              <p className="text-gray-600 mb-8 text-lg">
+                {mode === 'work' 
+                  ? '放下手機、離開螢幕，讓眼睛和身體放鬆一下吧。' 
+                  : '休息結束，準備好迎接下一個專注階段了嗎？'}
+              </p>
+              <button 
+                onClick={() => switchMode()}
+                className={`w-full py-4 text-white rounded-xl font-bold text-lg shadow-lg transition-transform active:scale-95 ${mode === 'work' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'}`}
+              >
+                開始{mode === 'work' ? '休息' : '專注'}
+              </button>
+            </div>
+          </div>
+        )}
+
+      </div>
+    </div>
+  );
+};
+
+export default App;
